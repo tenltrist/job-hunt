@@ -1,0 +1,19 @@
+{
+  "name": "job-hunt",
+  "version": "1.0.0",
+  "description": "Multi-source job/internship search MCP for Claude Code. Searches 实习僧, 牛客网, BOSS直聘, and company career sites in parallel. Built for Chinese internet companies (腾讯, 字节, 阿里, etc.).",
+  "author": {
+    "name": "tenltrist"
+  },
+  "repository": "https://github.com/tenltrist/job-hunt",
+  "license": "MIT",
+  "keywords": [
+    "job-search",
+    "internship",
+    "recruitment",
+    "mcp",
+    "校招",
+    "实习",
+    "求职"
+  ]
+}

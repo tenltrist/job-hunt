@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "job-search": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/job-search-server.py"]
+    }
+  }
+}
