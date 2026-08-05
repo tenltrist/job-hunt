@@ -2,3 +2,9 @@ __pycache__
 *.pyc
 node_modules
 .DS_Store
+.env
+*.log
+coverage/
+.vscode/
+.idea/
+dist/

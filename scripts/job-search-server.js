@@ -1,15 +1,32 @@
 /**
- * Job Search MCP Server — Zero dependencies (Node.js built-ins only)
+ * Job Search MCP Server v2.0.0 — Zero dependencies (Node.js built-ins only)
  *
- * Multi-source parallel job/internship search with aggregation & dedup.
+ * Multi-source parallel job/internship search with:
+ *   - Direct scraping (实习僧)
+ *   - DDG search aggregation (all other sources)
+ *   - Retry + exponential backoff
+ *   - 40+ company database
+ *   - Date & category filtering
+ *
  * Targets: 实习僧, 牛客网, BOSS直聘, 公司官网, general search.
  */
 
 import readline from 'node:readline';
+import {
+  lookup as companyLookup,
+  list as companyList,
+  categories as companyCategories,
+  count as companyCount,
+  COMPANIES,
+  JOB_SITES,
+  dateSuffix,
+  CATEGORY_KEYWORDS,
+} from './lib/companies.js';
+import { fetchWithRetry } from './lib/retry.js';
+import { ddgSearch, multiSearch, dedup, sortByRelevance } from './lib/search.js';
+import { hybridSearchShixiseng } from './lib/scrapers/shixiseng.js';
 
-// ---------------------------------------------------------------------------
-// JSON-RPC helpers
-// ---------------------------------------------------------------------------
+// ── JSON-RPC helpers ──────────────────────────────────────────
 
 function rpcResult(id, result) {
   return JSON.stringify({ jsonrpc: '2.0', id, result });
@@ -17,215 +34,269 @@ function rpcResult(id, result) {
 function rpcError(id, code, message) {
   return JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } });
 }
-
 function respond(data) {
   process.stdout.write(data + '\n');
 }
 
-// ---------------------------------------------------------------------------
-// DuckDuckGo search (shared logic)
-// ---------------------------------------------------------------------------
+// ── Build search queries ──────────────────────────────────────
 
-async function ddgSearch(query, maxResults = 10) {
-  const url = 'https://html.duckduckgo.com/html/';
-  const body = new URLSearchParams({ q: query });
-
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body.toString(),
-  });
-
-  if (!resp.ok) throw new Error(`DuckDuckGo returned ${resp.status}`);
-
-  const html = await resp.text();
-  const results = [];
-  const linkRe =
-    /<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
-  const snippetRe = /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi;
-
-  const blocks = html
-    .split(/<div[^>]*class="[^"]*result__body[^"]*"[^>]*>/i)
-    .slice(1);
-
-  for (const block of blocks) {
-    if (results.length >= maxResults) break;
-    linkRe.lastIndex = 0;
-    snippetRe.lastIndex = 0;
-    const linkMatch = linkRe.exec(block);
-    const snippetMatch = snippetRe.exec(block);
-    if (linkMatch) {
-      results.push({
-        title: linkMatch[2].replace(/<\/?[^>]+>/g, '').trim(),
-        url: linkMatch[1].replace(/&amp;/g, '&'),
-        snippet: snippetMatch
-          ? snippetMatch[1].replace(/<\/?[^>]+>/g, '').trim()
-          : '',
-      });
-    }
-  }
-  return results;
-}
-
-// ---------------------------------------------------------------------------
-// Multi-source job search
-// ---------------------------------------------------------------------------
-
-// Known company domains for direct searches
-const COMPANY_DOMAINS = {
-  '腾讯': 'join.qq.com',
-  '阿里': 'campus.alibaba.com',
-  '字节': 'jobs.bytedance.com',
-  '字节跳动': 'jobs.bytedance.com',
-  '蚂蚁': 'talent.antgroup.com',
-  '蚂蚁集团': 'talent.antgroup.com',
-  '美团': 'campus.meituan.com',
-  '百度': 'talent.baidu.com',
-  '京东': 'campus.jd.com',
-  '快手': 'campus.kuaishou.cn',
-  '拼多多': 'careers.pinduoduo.com',
-  '小红书': 'job.xiaohongshu.com',
-  '小米': 'hr.xiaomi.com',
-  '网易': 'campus.163.com',
-  '华为': 'career.huawei.com',
-  '携程': 'campus.ctrip.com',
-  '哔哩哔哩': 'campus.bilibili.com',
-  'B站': 'campus.bilibili.com',
-  '滴滴': 'campus.didiglobal.com',
-};
-
-const JOB_SITES = {
-  '实习僧': 'shixiseng.com',
-  '牛客网': 'nowcoder.com',
-  'BOSS直聘': 'zhipin.com',
-  '猎聘': 'liepin.com',
-  '前程无忧': '51job.com',
-};
-
-async function searchSingleSource(query, maxResults) {
-  try {
-    const results = await ddgSearch(query, maxResults);
-    return results.map((r) => ({ ...r, _query: query }));
-  } catch {
-    return [];
-  }
-}
-
-function dedupResults(allResults) {
-  const seen = new Set();
-  const out = [];
-  for (const r of allResults) {
-    // Dedup by URL (normalized)
-    const key = r.url.replace(/\/$/, '').replace(/^https?:\/\//, '');
-    if (!seen.has(key)) {
-      seen.add(key);
-      out.push(r);
-    }
-  }
-  return out;
-}
-
-async function jobSearch({ keyword, job_type, companies, city, max_results }) {
-  const max = Math.min(max_results || 20, 30);
-
-  // Build search queries
+/**
+ * Build targeted DDG search queries based on user params.
+ */
+function buildQueries({ keyword, job_type, companies, city, date_filter, job_category }) {
   const queries = [];
-
-  // 1. Target each specified company
   const targetCompanies = companies || [];
-  for (const company of targetCompanies) {
-    const domain = COMPANY_DOMAINS[company];
-    if (domain) {
-      queries.push(`site:${domain} ${keyword} ${job_type || '实习'}`);
+  const year = dateSuffix(date_filter);
+  const categoryKw = job_category
+    ? (CATEGORY_KEYWORDS[job_category] || []).join(' ')
+    : '';
+  const fullKw = [keyword, categoryKw].filter(Boolean).join(' ');
+
+  // 1. Company-specific queries
+  for (const companyName of targetCompanies) {
+    const co = companyLookup(companyName);
+    if (co?.domain) {
+      queries.push(
+        `site:${co.domain} ${fullKw} ${job_type || '实习'} ${year}`,
+      );
     }
-    queries.push(`${company} ${keyword} ${job_type || '实习'} 2026`);
+    queries.push(`${companyName} ${fullKw} ${job_type || '实习'} ${year} 招聘`);
   }
 
-  // 2. Target job boards
-  if (!companies || companies.length === 0) {
-    for (const [name, domain] of Object.entries(JOB_SITES)) {
+  // 2. Job board queries
+  if (targetCompanies.length === 0) {
+    for (const [name, site] of Object.entries(JOB_SITES)) {
       queries.push(
-        `site:${domain} ${keyword} ${job_type || '实习'} ${city || ''}`,
+        `site:${site.domain} ${fullKw} ${job_type || '实习'} ${city || ''} ${year}`,
       );
     }
   } else {
     // With specific companies, still check job boards
+    const companyStr = targetCompanies.join(' ');
     queries.push(
-      `site:shixiseng.com ${keyword} ${job_type || '实习'} ${targetCompanies.join(' ')}`,
+      `site:shixiseng.com ${keyword} ${job_type || '实习'} ${companyStr} ${year}`,
     );
     queries.push(
-      `site:nowcoder.com ${keyword} ${job_type || '实习'} ${targetCompanies.join(' ')}`,
+      `site:nowcoder.com ${keyword} ${job_type || '实习'} ${companyStr} ${year}`,
     );
   }
 
   // 3. General search for broader coverage
+  const companyStr = targetCompanies.length > 0
+    ? targetCompanies.join(' ')
+    : '互联网大厂';
   queries.push(
-    `互联网大厂 ${keyword} ${job_type || '暑期实习'} 2026 ${targetCompanies.join(' ')}`,
+    `${companyStr} ${fullKw} ${job_type || '暑期实习'} ${year} 招聘`,
   );
 
-  // Run all queries in parallel
-  const perSource = Math.max(Math.ceil(max / queries.length), 3);
-
-  const allResults = await Promise.all(
-    queries.map((q) => searchSingleSource(q, perSource)),
-  );
-
-  const merged = dedupResults(allResults.flat());
-
-  // Sort: prioritize results with explicit job titles
-  const jobKeywords = [
-    '实习',
-    '校招',
-    '招聘',
-    '岗位',
-    '产品',
-    '运营',
-    'AI',
-    '人工智能',
-  ];
-  merged.sort((a, b) => {
-    const aScore = jobKeywords.filter((k) => a.title.includes(k)).length;
-    const bScore = jobKeywords.filter((k) => b.title.includes(k)).length;
-    if (bScore !== aScore) return bScore - aScore;
-    return a.title.length - b.title.length; // shorter titles = more focused
-  });
-
-  return merged.slice(0, max);
+  return queries;
 }
 
-// ---------------------------------------------------------------------------
-// Formatting
-// ---------------------------------------------------------------------------
+// ── Source classification ─────────────────────────────────────
 
-function formatResults(results, keyword) {
-  if (results.length === 0) {
-    return `No job listings found for: ${keyword}`;
+function classifySource(url) {
+  for (const c of COMPANIES) {
+    if (url.includes(c.domain)) return c.name;
+  }
+  for (const [name, site] of Object.entries(JOB_SITES)) {
+    if (url.includes(site.domain)) return name;
+  }
+  return 'General';
+}
+
+// ── Core job search ───────────────────────────────────────────
+
+async function jobSearch({
+  keyword,
+  job_type = '实习',
+  companies = [],
+  city = '',
+  max_results = 20,
+  date_filter = 'any',
+  job_category = '',
+  source = 'auto',
+}) {
+  const max = Math.min(max_results || 20, 30);
+  const allResults = [];
+  const meta = { sourcesUsed: [], errors: [], rateLimited: false };
+
+  // ── L1: Direct scraping (实习僧) ──
+  if (source === 'auto' || source === 'direct') {
+    try {
+      const sxResult = await hybridSearchShixiseng({
+        keyword,
+        jobType: job_type,
+        city,
+        maxResults: Math.ceil(max / 2),
+      });
+      if (sxResult.results.length > 0) {
+        allResults.push(...sxResult.results);
+        meta.sourcesUsed.push(sxResult.source);
+      }
+      if (sxResult.errors.length > 0) {
+        meta.errors.push(...sxResult.errors);
+      }
+    } catch (err) {
+      meta.errors.push(`实习僧: ${err.message}`);
+    }
   }
 
-  const lines = [`## Job Search Results: ${keyword}\n`];
+  // ── L2: DDG multi-source search ──
+  if (source === 'auto' || source === 'ddg') {
+    const queries = buildQueries({
+      keyword,
+      job_type,
+      companies,
+      city,
+      date_filter,
+      job_category,
+    });
+    const perSource = Math.max(Math.ceil(max / queries.length), 3);
+
+    try {
+      const ddgResult = await multiSearch(queries, {
+        maxResults: perSource,
+      });
+      meta.rateLimited = ddgResult.rateLimited;
+      if (ddgResult.errors.length > 0) {
+        meta.errors.push(...ddgResult.errors);
+      }
+      const tagged = ddgResult.results.map((r) => ({
+        ...r,
+        _source: `🔍 搜索`,
+      }));
+      allResults.push(...tagged);
+    } catch (err) {
+      meta.errors.push(`DDG search: ${err.message}`);
+    }
+  }
+
+  // ── Dedup & sort ──
+  let final = dedup(allResults);
+  final = sortByRelevance(final);
+
+  // ── L3: Generate direct links for matched companies ──
+  const directLinks = [];
+  for (const companyName of companies) {
+    const co = companyLookup(companyName);
+    if (co) {
+      directLinks.push({
+        company: co.name,
+        careerUrl: co.careerUrl,
+        internUrl: co.internUrl,
+        category: co.category,
+      });
+    }
+  }
+
+  return {
+    results: final.slice(0, max),
+    meta: {
+      ...meta,
+      totalFound: allResults.length,
+      returnedResults: Math.min(final.length, max),
+      directLinks: directLinks.length > 0 ? directLinks : undefined,
+    },
+  };
+}
+
+// ── Job detail fetcher ────────────────────────────────────────
+
+async function jobDetail(url) {
+  if (!url || typeof url !== 'string') {
+    throw new Error('Missing required parameter: url');
+  }
+
+  try {
+    const resp = await fetchWithRetry(
+      url,
+      {},
+      { maxRetries: 2, label: `detail:${url.slice(0, 50)}` },
+    );
+    const html = await resp.text();
+
+    // Basic metadata extraction
+    const titleMatch = html.match(/<title>([^<]*)<\/title>/i);
+    const title = titleMatch ? titleMatch[1].trim() : '';
+
+    // Try to find job description text
+    const bodyText = html
+      .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
+      .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+      .replace(/<[^>]+>/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+      .slice(0, 3000);
+
+    return {
+      url,
+      title,
+      preview: bodyText,
+    };
+  } catch (err) {
+    return {
+      url,
+      error: `Failed to fetch detail: ${err.message}`,
+    };
+  }
+}
+
+// ── Formatting ────────────────────────────────────────────────
+
+function formatResults(results, meta, keyword) {
+  if (results.length === 0) {
+    let msg = `## 未找到相关岗位: ${keyword}\n\n`;
+    if (meta.errors.length > 0) {
+      msg += `搜索过程中遇到问题:\n`;
+      for (const e of meta.errors) {
+        msg += `- ${e}\n`;
+      }
+    }
+    msg += `\n建议:\n`;
+    msg += `- 尝试更宽泛的关键词\n`;
+    msg += `- 使用 \`company_list\` 查看支持的公司\n`;
+    msg += `- 直接访问公司校招官网: 腾讯 join.qq.com, 字节 jobs.bytedance.com\n`;
+    return msg;
+  }
+
+  const lines = [
+    `## 🔍 求职搜索结果: ${keyword}`,
+    '',
+    meta.sourcesUsed.length > 0
+      ? `数据来源: ${meta.sourcesUsed.join(' + ')}  `
+      : '',
+    `找到 ${meta.totalFound} 条，展示 ${meta.returnedResults} 条`,
+    meta.rateLimited ? '⚠️ DDG 受限，部分来源未能搜索' : '',
+    '',
+  ].filter(Boolean);
 
   // Group by source
   const bySource = {};
   for (const r of results) {
-    let source = 'General';
-    for (const [name, domain] of Object.entries({
-      ...COMPANY_DOMAINS,
-      ...JOB_SITES,
-    })) {
-      if (r.url.includes(domain)) {
-        source = name;
-        break;
-      }
-    }
-    if (!bySource[source]) bySource[source] = [];
-    bySource[source].push(r);
+    const src = r._source || classifySource(r.url);
+    if (!bySource[src]) bySource[src] = [];
+    bySource[src].push(r);
   }
 
   for (const [source, items] of Object.entries(bySource)) {
-    lines.push(`### ${source} (${items.length} results)`);
+    lines.push(`### ${source} (${items.length})`);
     for (const item of items) {
       lines.push(
-        `- **${item.title}**\n  ${item.url}\n  ${item.snippet || ''}`,
+        `- **[${item.title}](${item.url})**  `,
+      );
+      if (item.snippet) {
+        lines.push(`  ${item.snippet}`);
+      }
+    }
+    lines.push('');
+  }
+
+  // Direct links
+  if (meta.directLinks && meta.directLinks.length > 0) {
+    lines.push('### 🔗 公司校招直达链接');
+    for (const link of meta.directLinks) {
+      lines.push(
+        `- **${link.company}**: [校招官网](${link.careerUrl}) | [实习专区](${link.internUrl})  `,
       );
     }
     lines.push('');
@@ -234,17 +305,25 @@ function formatResults(results, keyword) {
   return lines.join('\n');
 }
 
-// ---------------------------------------------------------------------------
-// Tool definitions
-// ---------------------------------------------------------------------------
+function formatDealias(companies) {
+  const lines = [];
+  for (const c of companies) {
+    lines.push(
+      `- **${c.name}** (${c.category}) — [校招](${c.careerUrl})`,
+    );
+  }
+  return lines.join('\n');
+}
+
+// ── Tool definitions ──────────────────────────────────────────
 
 const TOOLS = [
   {
     name: 'job_search',
     description:
-      'Multi-source job/internship search across job boards and company career sites. ' +
-      'Searches 实习僧, 牛客网, BOSS直聘, company official sites in parallel, ' +
-      'then deduplicates and sorts results by relevance.',
+      'Multi-source job/internship search with direct scraping and DDG aggregation. ' +
+      'Searches 实习僧 (direct HTML parse), 牛客网, BOSS直聘, and 40+ company career sites in parallel. ' +
+      'Results are deduplicated and sorted by relevance.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -255,13 +334,14 @@ const TOOLS = [
         },
         job_type: {
           type: 'string',
-          description: '实习, 校招, 社招, 暑期实习 (default: 实习)',
+          enum: ['实习', '校招', '社招', '暑期实习', '日常实习'],
+          description: 'Job type filter (default: 实习)',
         },
         companies: {
           type: 'array',
           items: { type: 'string' },
           description:
-            'Target companies, e.g. ["腾讯", "字节跳动", "蚂蚁集团"]. Leave empty for all.',
+            'Target companies, e.g. ["腾讯", "字节跳动", "米哈游"]. Leave empty for all.',
         },
         city: {
           type: 'string',
@@ -271,17 +351,61 @@ const TOOLS = [
           type: 'number',
           description: 'Maximum total results (default: 20, max: 30)',
         },
+        date_filter: {
+          type: 'string',
+          enum: ['week', 'month', 'any'],
+          description: 'Filter by posting recency (default: any)',
+        },
+        job_category: {
+          type: 'string',
+          enum: ['产品', '运营', '技术', '设计', '市场', '金融'],
+          description: 'Job category to narrow search (default: none)',
+        },
+        source: {
+          type: 'string',
+          enum: ['auto', 'direct', 'ddg'],
+          description: 'Search source: auto (try direct then DDG), direct (实习僧 only), ddg (search engines only)',
+        },
       },
       required: ['keyword'],
     },
   },
+  {
+    name: 'job_detail',
+    description:
+      'Fetch and preview a specific job listing page. ' +
+      'Returns the page title and a text preview (up to 3000 chars).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: {
+          type: 'string',
+          description: 'URL of the job listing to fetch',
+        },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'company_list',
+    description:
+      `List supported companies (${companyCount} total across 5 industries) with career page URLs. ` +
+      'Filter by category: big-tech, gaming, ai-hardtech, ev-auto, ecommerce.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        category: {
+          type: 'string',
+          description: 'Category filter. Leave empty to list all categories with counts.',
+        },
+      },
+    },
+  },
 ];
 
-const SERVER_INFO = { name: 'job-search', version: '1.0.0' };
+const SERVER_INFO = { name: 'job-search', version: '2.0.0' };
 
-// ---------------------------------------------------------------------------
-// MCP handlers
-// ---------------------------------------------------------------------------
+// ── MCP handlers ──────────────────────────────────────────────
 
 async function handleInitialize(id) {
   return rpcResult(id, {
@@ -298,36 +422,102 @@ function handleToolsList(id) {
 async function handleToolsCall(id, params) {
   const { name, arguments: args } = params;
 
-  if (name !== 'job_search') {
-    return rpcError(id, -32601, `Unknown tool: ${name}`);
-  }
+  switch (name) {
+    case 'job_search': {
+      const keyword = args?.keyword;
+      if (!keyword || typeof keyword !== 'string') {
+        return rpcError(id, -32602, 'Missing required parameter: keyword');
+      }
 
-  const keyword = args?.keyword;
-  if (!keyword || typeof keyword !== 'string') {
-    return rpcError(id, -32602, 'Missing required parameter: keyword');
-  }
+      try {
+        const { results, meta } = await jobSearch({
+          keyword,
+          job_type: args?.job_type || '实习',
+          companies: args?.companies || [],
+          city: args?.city || '',
+          max_results: args?.max_results || 20,
+          date_filter: args?.date_filter || 'any',
+          job_category: args?.job_category || '',
+          source: args?.source || 'auto',
+        });
 
-  try {
-    const results = await jobSearch({
-      keyword,
-      job_type: args?.job_type || '实习',
-      companies: args?.companies || [],
-      city: args?.city || '',
-      max_results: args?.max_results || 20,
-    });
+        const text = formatResults(results, meta, keyword);
+        return rpcResult(id, {
+          content: [{ type: 'text', text }],
+        });
+      } catch (e) {
+        return rpcResult(id, {
+          content: [
+            {
+              type: 'text',
+              text: `## 搜索出错\n\n${e.message}\n\n请稍后重试或尝试更精确的关键词。`,
+            },
+          ],
+        });
+      }
+    }
 
-    const text = formatResults(results, keyword);
-    return rpcResult(id, { content: [{ type: 'text', text }] });
-  } catch (e) {
-    return rpcResult(id, {
-      content: [{ type: 'text', text: `Job search error: ${e.message}` }],
-    });
+    case 'job_detail': {
+      const { url } = args || {};
+      if (!url) {
+        return rpcError(id, -32602, 'Missing required parameter: url');
+      }
+      try {
+        const detail = await jobDetail(url);
+        const text = detail.error
+          ? `## 获取失败\n\n${detail.error}`
+          : `## ${detail.title}\n\n${detail.preview}\n\n🔗 ${detail.url}`;
+        return rpcResult(id, { content: [{ type: 'text', text }] });
+      } catch (e) {
+        return rpcResult(id, {
+          content: [
+            { type: 'text', text: `## 获取失败\n\n${e.message}` },
+          ],
+        });
+      }
+    }
+
+    case 'company_list': {
+      const { category } = args || {};
+      if (!category) {
+        const cats = companyCategories();
+        const text = [
+          `## 支持的公司 (${companyCount} 家)`,
+          '',
+          ...cats.map(
+            (c) =>
+              `- **${c.category}**: ${c.count} 家 — 使用 \`company_list\` 的 \`category\` 参数查看详情`,
+          ),
+          '',
+          '类别: `big-tech` `gaming` `ai-hardtech` `ev-auto` `ecommerce`',
+        ].join('\n');
+        return rpcResult(id, { content: [{ type: 'text', text }] });
+      }
+      const companies = companyList(category);
+      if (companies.length === 0) {
+        return rpcResult(id, {
+          content: [
+            {
+              type: 'text',
+              text: `未知类别: ${category}。可用类别: big-tech, gaming, ai-hardtech, ev-auto, ecommerce`,
+            },
+          ],
+        });
+      }
+      const text = [
+        `## ${category} 公司 (${companies.length} 家)`,
+        '',
+        formatDealias(companies),
+      ].join('\n');
+      return rpcResult(id, { content: [{ type: 'text', text }] });
+    }
+
+    default:
+      return rpcError(id, -32601, `Unknown tool: ${name}`);
   }
 }
 
-// ---------------------------------------------------------------------------
-// Main
-// ---------------------------------------------------------------------------
+// ── Main ──────────────────────────────────────────────────────
 
 const rl = readline.createInterface({
   input: process.stdin,

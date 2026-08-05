@@ -1,0 +1,41 @@
+name: Feature Request
+description: Suggest a new feature for job-hunt
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the suggestion! Please describe what you'd like to see.
+  - type: textarea
+    id: description
+    attributes:
+      label: Feature Description
+      description: What would you like to add or change?
+      placeholder: "e.g. Add support for 拉勾网 direct scraping"
+    validations:
+      required: true
+  - type: textarea
+    id: usecase
+    attributes:
+      label: Use Case
+      description: How would you use this feature?
+      placeholder: "e.g. I search for jobs on 拉勾网 daily and want it in one place"
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: How important is this to you?
+      options:
+        - Nice to have
+        - Important
+        - Critical / blocking my workflow
+    validations:
+      required: true
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional Context
+      description: Any other info, links, or ideas

@@ -1,7 +1,7 @@
 {
   "name": "job-hunt",
-  "version": "1.0.0",
-  "description": "Multi-source job/internship search MCP for Claude Code. Searches 实习僧, 牛客网, BOSS直聘, and company career sites in parallel. Built for Chinese internet companies (腾讯, 字节, 阿里, etc.).",
+  "version": "2.0.0",
+  "description": "Multi-source job/internship search MCP for Claude Code. Direct scrapes 实习僧 + DDG aggregation across 牛客网, BOSS直聘, and 40+ company career sites in parallel. Supports 40+ Chinese internet companies across 5 industries.",
   "author": {
     "name": "tenltrist"
   },
@@ -14,6 +14,9 @@
     "mcp",
     "校招",
     "实习",
-    "求职"
+    "求职",
+    "shixiseng",
+    "nowcoder",
+    "zhipin"
   ]
 }

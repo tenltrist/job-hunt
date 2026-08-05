@@ -1,0 +1,53 @@
+name: Bug Report
+description: Report a bug in job-hunt
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please fill out the form below.
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug Description
+      description: What went wrong?
+      placeholder: "e.g. job_search returns empty results for valid keywords"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: How can we reproduce this?
+      placeholder: |
+        1. Run `job_search` with keyword "..."
+        2. See error / empty results
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What should have happened?
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: MCP server version or Python/Node.js version
+      placeholder: "2.0.0"
+  - type: dropdown
+    id: server
+    attributes:
+      label: MCP Server
+      options:
+        - Python (job-search-server.py)
+        - Node.js (job-search-server.js)
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context
+      description: Logs, screenshots, or anything else helpful
