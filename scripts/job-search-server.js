@@ -325,8 +325,8 @@ const TOOLS = [
     name: 'job_search',
     description:
       'Multi-source job/internship search with direct scraping and DDG aggregation. ' +
-      'Searches 实习僧 (direct HTML parse), 牛客网, BOSS直聘, and 37 company career sites in parallel. ' +
-      'Results are deduplicated and sorted by relevance.',
+      'Attempts 实习僧 HTML extraction and DDG queries for job boards and selected company sites. ' +
+      'Results are deduplicated, not verified active vacancies. Direct extraction can be unavailable.',
     inputSchema: {
       type: 'object',
       properties: {

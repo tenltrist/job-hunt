@@ -1,7 +1,7 @@
 {
   "name": "job-hunt",
   "version": "2.1.0",
-  "description": "Multi-source job/internship search MCP for Claude Code. Direct scrapes 实习僧 + DDG aggregation across 牛客网, BOSS直聘, and 37 company career sites in parallel. Supports 37 Chinese internet companies across 5 industries.",
+  "description": "中国求职信息发现 MCP：DuckDuckGo 搜索聚合、实习僧 HTML 尝试抓取与 37 项公司目录。明确报告来源受限；结果不代表已核验在招。",
   "author": {
     "name": "tenltrist"
   },
