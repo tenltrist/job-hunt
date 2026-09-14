@@ -5,7 +5,7 @@
  * Includes rate-limit detection and graceful degradation.
  */
 
-import { withRetry } from './retry.js';
+import { fetchWithRetry } from './retry.js';
 
 // ── DDG HTML parser ───────────────────────────────────────────
 
@@ -15,7 +15,7 @@ import { withRetry } from './retry.js';
  * @param {number} [maxResults=10]
  * @returns {{title: string, url: string, snippet: string}[]}
  */
-function parseDDGResults(html, maxResults = 10) {
+export function parseDDGResults(html, maxResults = 10) {
   const results = [];
   const linkRe =
     /<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
@@ -35,14 +35,14 @@ function parseDDGResults(html, maxResults = 10) {
     if (linkMatch) {
       results.push({
         title: linkMatch[2].replace(/<\/?[^>]+>/g, '').trim(),
-        url: linkMatch[1].replace(/&amp;/g, '&'),
+        url: unwrapURL(linkMatch[1]),
         snippet: snippetMatch
           ? snippetMatch[1].replace(/<\/?[^>]+>/g, '').trim()
           : '',
       });
     }
   }
-  return results;
+  return results.filter((r) => /^https?:\/\//.test(r.url));
 }
 
 // ── Rate limit detection ──────────────────────────────────────
@@ -50,9 +50,10 @@ function parseDDGResults(html, maxResults = 10) {
 /**
  * Check if the response indicates DDG rate limiting.
  */
-function isRateLimited(html) {
+export function isRateLimited(html) {
   if (!html) return false;
   return (
+    /anomaly\.js|anomaly-modal|captcha|challenge-form/i.test(html) ||
     html.includes('Too many requests') ||
     html.includes('rate limit') ||
     html.includes('ratelimit') ||
@@ -72,60 +73,43 @@ function isRateLimited(html) {
  * @returns {Promise<{results: {title:string, url:string, snippet:string}[], rateLimited: boolean, error: string|null}>}
  */
 export async function ddgSearch(query, opts = {}) {
-  const { maxResults = 10, maxRetries = 2 } = opts;
+  const { maxResults = 10, maxRetries = 1, dateFilter = 'any' } = opts;
+  if (!['week', 'month', 'any'].includes(dateFilter)) throw new Error('Invalid dateFilter');
 
   const url = 'https://html.duckduckgo.com/html/';
   const body = new URLSearchParams({ q: query });
+  if (dateFilter !== 'any') body.set('df', { week: 'w', month: 'm' }[dateFilter]);
 
   let rateLimited = false;
   let lastError = null;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      const resp = await withRetry(
-        () =>
-          fetch(url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/x-www-form-urlencoded',
-              'User-Agent':
-                'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
-            },
-            body: body.toString(),
-            signal: AbortSignal.timeout(15000),
-          }),
-        { maxRetries: 1, label: `ddg:${query.slice(0, 40)}` },
-      );
+      const resp = await fetchWithRetry(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString(),
+      }, { maxRetries: 0 });
 
       const html = await resp.text();
 
       if (isRateLimited(html)) {
         rateLimited = true;
         lastError = new Error('DuckDuckGo rate limited');
-        if (attempt < maxRetries) {
-          // Wait longer for rate limits
-          await new Promise((r) =>
-            setTimeout(r, 3000 * (attempt + 1)),
-          );
-          continue;
-        }
         return { results: [], rateLimited: true, error: 'DDG rate limited' };
       }
 
       const results = parseDDGResults(html, maxResults);
+      if (!results.length && !/no-results|No results found/i.test(html)) {
+        return { results: [], rateLimited: false, error: 'DDG response was not a recognized results page' };
+      }
       return { results, rateLimited: false, error: null };
     } catch (err) {
       lastError = err;
       // 403 = almost certainly rate limited
-      if (err.status === 403 || err.statusCode === 403) {
+      if ([403, 429].includes(err.status || err.statusCode)) {
         rateLimited = true;
-        if (attempt < maxRetries) {
-          await new Promise((r) =>
-            setTimeout(r, 3000 * (attempt + 1)),
-          );
-          continue;
-        }
-        return { results: [], rateLimited: true, error: 'DDG returned 403' };
+        return { results: [], rateLimited: true, error: `DDG returned ${err.status || err.statusCode}` };
       }
       if (attempt < maxRetries) {
         await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
@@ -152,7 +136,7 @@ export async function multiSearch(queries, opts = {}) {
   const maxResults = opts.maxResults || 5;
 
   const outcomes = await Promise.all(
-    queries.map((q) => ddgSearch(q, { maxResults, maxRetries: 1 })),
+    queries.map((q) => ddgSearch(q, { ...opts, maxResults, maxRetries: 1 })),
   );
 
   const allResults = [];
@@ -168,6 +152,15 @@ export async function multiSearch(queries, opts = {}) {
   return { results: allResults, rateLimited, errors };
 }
 
+export function unwrapURL(value) {
+  try {
+    const url = new URL(value.replace(/&amp;/g, '&'), 'https://duckduckgo.com');
+    const target = /(^|\.)duckduckgo\.com$/.test(url.hostname) && url.pathname === '/l/'
+      ? new URL(url.searchParams.get('uddg') || url.href) : url;
+    return ['http:', 'https:'].includes(target.protocol) ? target.href : '';
+  } catch { return ''; }
+}
+
 /**
  * Deduplicate results by normalized URL.
  * @param {object[]} results — array of {url, ...}
@@ -177,7 +170,7 @@ export function dedup(results) {
   const seen = new Set();
   const out = [];
   for (const r of results) {
-    const key = r.url
+    const key = unwrapURL(r.url)
       .replace(/\/$/, '')
       .replace(/^https?:\/\//, '')
       .replace(/^www\./, '');

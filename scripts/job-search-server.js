@@ -1,17 +1,19 @@
 /**
- * Job Search MCP Server v2.0.0 — Zero dependencies (Node.js built-ins only)
+ * Job Search MCP Server v2.1.0 — Zero dependencies (Node.js built-ins only)
  *
  * Multi-source parallel job/internship search with:
  *   - Direct scraping (实习僧)
  *   - DDG search aggregation (all other sources)
  *   - Retry + exponential backoff
- *   - 40+ company database
+ *   - 37 company database
  *   - Date & category filtering
  *
  * Targets: 实习僧, 牛客网, BOSS直聘, 公司官网, general search.
  */
 
 import readline from 'node:readline';
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
 import {
   lookup as companyLookup,
   list as companyList,
@@ -19,12 +21,11 @@ import {
   count as companyCount,
   COMPANIES,
   JOB_SITES,
-  dateSuffix,
   CATEGORY_KEYWORDS,
 } from './lib/companies.js';
 import { fetchWithRetry } from './lib/retry.js';
-import { ddgSearch, multiSearch, dedup, sortByRelevance } from './lib/search.js';
-import { hybridSearchShixiseng } from './lib/scrapers/shixiseng.js';
+import { multiSearch, dedup, sortByRelevance } from './lib/search.js';
+import { searchShixiseng } from './lib/scrapers/shixiseng.js';
 
 // ── JSON-RPC helpers ──────────────────────────────────────────
 
@@ -43,41 +44,40 @@ function respond(data) {
 /**
  * Build targeted DDG search queries based on user params.
  */
-function buildQueries({ keyword, job_type, companies, city, date_filter, job_category }) {
+function buildQueries({ keyword, job_type, companies, city, job_category }) {
   const queries = [];
   const targetCompanies = companies || [];
-  const year = dateSuffix(date_filter);
   const categoryKw = job_category
     ? (CATEGORY_KEYWORDS[job_category] || []).join(' ')
     : '';
-  const fullKw = [keyword, categoryKw].filter(Boolean).join(' ');
+  const fullKw = [keyword, categoryKw, city].filter(Boolean).join(' ');
 
   // 1. Company-specific queries
   for (const companyName of targetCompanies) {
     const co = companyLookup(companyName);
     if (co?.domain) {
       queries.push(
-        `site:${co.domain} ${fullKw} ${job_type || '实习'} ${year}`,
+        `site:${co.domain} ${fullKw} ${job_type || '实习'}`,
       );
     }
-    queries.push(`${companyName} ${fullKw} ${job_type || '实习'} ${year} 招聘`);
+    queries.push(`${companyName} ${fullKw} ${job_type || '实习'} 招聘`);
   }
 
   // 2. Job board queries
   if (targetCompanies.length === 0) {
     for (const [name, site] of Object.entries(JOB_SITES)) {
       queries.push(
-        `site:${site.domain} ${fullKw} ${job_type || '实习'} ${city || ''} ${year}`,
+        `site:${site.domain} ${fullKw} ${job_type || '实习'}`,
       );
     }
   } else {
     // With specific companies, still check job boards
     const companyStr = targetCompanies.join(' ');
     queries.push(
-      `site:shixiseng.com ${keyword} ${job_type || '实习'} ${companyStr} ${year}`,
+      `site:shixiseng.com ${fullKw} ${job_type || '实习'} ${companyStr}`,
     );
     queries.push(
-      `site:nowcoder.com ${keyword} ${job_type || '实习'} ${companyStr} ${year}`,
+      `site:nowcoder.com ${fullKw} ${job_type || '实习'} ${companyStr}`,
     );
   }
 
@@ -86,7 +86,7 @@ function buildQueries({ keyword, job_type, companies, city, date_filter, job_cat
     ? targetCompanies.join(' ')
     : '互联网大厂';
   queries.push(
-    `${companyStr} ${fullKw} ${job_type || '暑期实习'} ${year} 招聘`,
+    `${companyStr} ${fullKw} ${job_type || '暑期实习'} 招聘`,
   );
 
   return queries;
@@ -116,26 +116,24 @@ async function jobSearch({
   job_category = '',
   source = 'auto',
 }) {
-  const max = Math.min(max_results || 20, 30);
+  const max = max_results;
   const allResults = [];
   const meta = { sourcesUsed: [], errors: [], rateLimited: false };
 
   // ── L1: Direct scraping (实习僧) ──
-  if (source === 'auto' || source === 'direct') {
+  if ((source === 'auto' || source === 'direct') && date_filter === 'any') {
     try {
-      const sxResult = await hybridSearchShixiseng({
-        keyword,
+      const sxResult = await searchShixiseng({
+        keyword: [keyword, ...companies, job_category].filter(Boolean).join(' '),
         jobType: job_type,
         city,
-        maxResults: Math.ceil(max / 2),
+        maxResults: max,
       });
       if (sxResult.results.length > 0) {
         allResults.push(...sxResult.results);
         meta.sourcesUsed.push(sxResult.source);
       }
-      if (sxResult.errors.length > 0) {
-        meta.errors.push(...sxResult.errors);
-      }
+      if (sxResult.error) meta.errors.push(sxResult.error);
     } catch (err) {
       meta.errors.push(`实习僧: ${err.message}`);
     }
@@ -156,11 +154,13 @@ async function jobSearch({
     try {
       const ddgResult = await multiSearch(queries, {
         maxResults: perSource,
+        dateFilter: date_filter,
       });
       meta.rateLimited = ddgResult.rateLimited;
       if (ddgResult.errors.length > 0) {
         meta.errors.push(...ddgResult.errors);
       }
+      if (ddgResult.results.length) meta.sourcesUsed.push('DuckDuckGo');
       const tagged = ddgResult.results.map((r) => ({
         ...r,
         _source: `🔍 搜索`,
@@ -193,6 +193,7 @@ async function jobSearch({
     results: final.slice(0, max),
     meta: {
       ...meta,
+      dateFilter: date_filter,
       totalFound: allResults.length,
       returnedResults: Math.min(final.length, max),
       directLinks: directLinks.length > 0 ? directLinks : undefined,
@@ -245,7 +246,7 @@ async function jobDetail(url) {
 
 function formatResults(results, meta, keyword) {
   if (results.length === 0) {
-    let msg = `## 未找到相关岗位: ${keyword}\n\n`;
+    let msg = `## ${meta.errors.length ? '搜索未完成，无法判断是否有岗位' : '未找到相关搜索结果'}: ${keyword}\n\n`;
     if (meta.errors.length > 0) {
       msg += `搜索过程中遇到问题:\n`;
       for (const e of meta.errors) {
@@ -267,6 +268,8 @@ function formatResults(results, meta, keyword) {
       : '',
     `找到 ${meta.totalFound} 条，展示 ${meta.returnedResults} 条`,
     meta.rateLimited ? '⚠️ DDG 受限，部分来源未能搜索' : '',
+    ...meta.errors.map((e) => `⚠️ ${e}`),
+    meta.dateFilter !== 'any' ? '日期条件已传给搜索引擎；不等于岗位发布日期或仍在招聘的验证。' : '搜索结果未经在招状态核验，请打开原始岗位页确认。',
     '',
   ].filter(Boolean);
 
@@ -322,8 +325,8 @@ const TOOLS = [
     name: 'job_search',
     description:
       'Multi-source job/internship search with direct scraping and DDG aggregation. ' +
-      'Searches 实习僧 (direct HTML parse), 牛客网, BOSS直聘, and 40+ company career sites in parallel. ' +
-      'Results are deduplicated and sorted by relevance.',
+      'Attempts 实习僧 HTML extraction and DDG queries for job boards and selected company sites. ' +
+      'Results are deduplicated, not verified active vacancies. Direct extraction can be unavailable.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -348,13 +351,15 @@ const TOOLS = [
           description: 'City filter, e.g. "深圳", "北京", "上海"',
         },
         max_results: {
-          type: 'number',
+          type: 'integer',
+          minimum: 1,
+          maximum: 30,
           description: 'Maximum total results (default: 20, max: 30)',
         },
         date_filter: {
           type: 'string',
           enum: ['week', 'month', 'any'],
-          description: 'Filter by posting recency (default: any)',
+          description: 'Search-engine recency: week/month/any. Not verified job posting dates; direct only supports any.',
         },
         job_category: {
           type: 'string',
@@ -403,7 +408,7 @@ const TOOLS = [
   },
 ];
 
-const SERVER_INFO = { name: 'job-search', version: '2.0.0' };
+const SERVER_INFO = { name: 'job-search', version: '2.1.0' };
 
 // ── MCP handlers ──────────────────────────────────────────────
 
@@ -419,8 +424,32 @@ function handleToolsList(id) {
   return rpcResult(id, { tools: TOOLS });
 }
 
+function validateArguments(args, schema) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return 'arguments must be an object';
+  for (const name of schema.required || []) {
+    if (!(name in args)) return `Missing required parameter: ${name}`;
+  }
+  for (const [name, value] of Object.entries(args)) {
+    const rule = schema.properties[name];
+    if (!rule) return `Unknown parameter: ${name}`;
+    if (rule.type === 'string' && (typeof value !== 'string' || !value.trim())) return `Invalid ${name}: expected non-empty string`;
+    if (rule.type === 'array' && (!Array.isArray(value) || value.length > 20 || value.some((v) => typeof v !== 'string' || !v.trim()))) return `Invalid ${name}: expected up to 20 non-empty strings`;
+    if (rule.type === 'integer' && (!Number.isInteger(value) || value < rule.minimum || value > rule.maximum)) return `Invalid ${name}: expected integer 1–30`;
+    if (rule.enum && !rule.enum.includes(value)) return `Invalid ${name}: ${rule.enum.join(', ')}`;
+  }
+  return null;
+}
+
 async function handleToolsCall(id, params) {
-  const { name, arguments: args } = params;
+  const { name, arguments: args = {} } = params || {};
+  const tool = TOOLS.find((t) => t.name === name);
+  if (tool) {
+    const invalid = validateArguments(args, tool.inputSchema);
+    if (invalid) return rpcError(id, -32602, invalid);
+    if (name === 'job_search' && args.source === 'direct' && args.date_filter && args.date_filter !== 'any') {
+      return rpcError(id, -32602, '实习僧直连无法核验发布日期。请使用 source: ddg/auto，或 date_filter: any。');
+    }
+  }
 
   switch (name) {
     case 'job_search': {
@@ -444,9 +473,11 @@ async function handleToolsCall(id, params) {
         const text = formatResults(results, meta, keyword);
         return rpcResult(id, {
           content: [{ type: 'text', text }],
+          isError: results.length === 0 && meta.errors.length > 0,
         });
       } catch (e) {
         return rpcResult(id, {
+          isError: true,
           content: [
             {
               type: 'text',
@@ -467,7 +498,7 @@ async function handleToolsCall(id, params) {
         const text = detail.error
           ? `## 获取失败\n\n${detail.error}`
           : `## ${detail.title}\n\n${detail.preview}\n\n🔗 ${detail.url}`;
-        return rpcResult(id, { content: [{ type: 'text', text }] });
+        return rpcResult(id, { content: [{ type: 'text', text }], isError: Boolean(detail.error) });
       } catch (e) {
         return rpcResult(id, {
           content: [
@@ -519,39 +550,54 @@ async function handleToolsCall(id, params) {
 
 // ── Main ──────────────────────────────────────────────────────
 
-const rl = readline.createInterface({
-  input: process.stdin,
-  output: process.stdout,
-  terminal: false,
-});
+function startServer() {
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+    terminal: false,
+  });
 
-rl.on('line', async (line) => {
-  let msg;
-  try {
-    msg = JSON.parse(line);
-  } catch {
-    return;
-  }
+  let pending = Promise.resolve();
+  rl.on('line', (line) => {
+    pending = pending.then(() => handleLine(line));
+  });
 
-  const { id, method, params } = msg;
-
-  try {
-    if (method === 'initialize') {
-      respond(await handleInitialize(id));
-    } else if (method === 'notifications/initialized') {
-      // no response
-    } else if (method === 'tools/list') {
-      respond(handleToolsList(id));
-    } else if (method === 'tools/call') {
-      respond(await handleToolsCall(id, params));
-    } else if (method === 'ping') {
-      respond(rpcResult(id, {}));
-    } else {
-      respond(rpcError(id, -32601, `Method not found: ${method}`));
+  async function handleLine(line) {
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
     }
-  } catch (e) {
-    respond(rpcError(id ?? null, -32603, e.message));
-  }
-});
 
-rl.on('close', () => process.exit(0));
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
+    const { id, method, params } = msg;
+    if (id === undefined) return;
+
+    try {
+      if (method === 'initialize') {
+        respond(await handleInitialize(id));
+      } else if (method === 'notifications/initialized') {
+        // no response
+      } else if (method === 'tools/list') {
+        respond(handleToolsList(id));
+      } else if (method === 'tools/call') {
+        respond(await handleToolsCall(id, params));
+      } else if (method === 'ping') {
+        respond(rpcResult(id, {}));
+      } else {
+        respond(rpcError(id, -32601, `Method not found: ${method}`));
+      }
+    } catch (e) {
+      respond(rpcError(id ?? null, -32603, e.message));
+    }
+  }
+
+  // The event loop drains pending asynchronous requests after stdin reaches EOF.
+
+
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) startServer();
+
+export { jobSearch, formatResults, handleToolsCall, TOOLS };

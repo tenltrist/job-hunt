@@ -1,0 +1,17 @@
+{
+  "name": "tenltrist-job-hunt",
+  "owner": {
+    "name": "tenltrist"
+  },
+  "plugins": [
+    {
+      "name": "job-hunt",
+      "source": "./",
+      "description": "中国求职岗位搜索：实习僧 HTML 与 DuckDuckGo 搜索聚合。",
+      "version": "2.1.0"
+    }
+  ],
+  "metadata": {
+    "description": "Job Hunt 求职搜索插件官方分发目录"
+  }
+}

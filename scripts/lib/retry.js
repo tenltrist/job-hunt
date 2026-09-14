@@ -98,21 +98,11 @@ export async function withRetry(fn, opts = {}) {
  * @returns {Promise<Response>}
  */
 export async function fetchWithRetry(url, init, retryOpts) {
-  const timeout = init?.signal ? undefined : 15000; // default 15s timeout
-  const controller = timeout ? new AbortController() : null;
-  const signal = init?.signal || controller?.signal;
-
-  if (controller) {
-    const timer = setTimeout(() => controller.abort(), timeout);
-    // The timer will leak if the outer scope doesn't clear it, but that's OK for
-    // short-lived MCP processes — we're OK with Node handling it.
-  }
-
   return withRetry(
     () =>
       fetch(url, {
         ...init,
-        signal,
+        signal: init?.signal || AbortSignal.timeout(15000),
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',

@@ -5,11 +5,10 @@
  * parseable without a headless browser. This module fetches and
  * extracts structured job listings.
  *
- * Falls back to DDG search if the direct scrape fails.
+ * Reports failures; source routing is handled by the MCP server.
  */
 
 import { fetchWithRetry } from '../retry.js';
-import { ddgSearch, dedup, sortByRelevance } from '../search.js';
 
 // ── Constants ─────────────────────────────────────────────────
 
@@ -120,7 +119,7 @@ export async function searchShixiseng(params = {}) {
 
   const queryParams = new URLSearchParams();
   queryParams.set('keyword', keyword);
-  queryParams.set('type', jobType);
+  queryParams.set('type', jobType === '校招' ? 'campus' : 'intern');
   if (city) queryParams.set('city', city);
 
   const url = `${SEARCH_URL}?${queryParams.toString()}`;
@@ -137,6 +136,9 @@ export async function searchShixiseng(params = {}) {
       };
     }
 
+    if (/&#x[e-f][0-9a-f]{3};?/i.test(html)) {
+      return { results: [], source: 'shixiseng', error: '实习僧页面包含字体编码字段，无法可靠读取岗位名称和薪资；请用 DDG 搜索或浏览器查看。' };
+    }
     const results = parseSearchResults(html).slice(0, maxResults);
 
     if (results.length === 0) {
@@ -174,46 +176,4 @@ export async function searchShixiseng(params = {}) {
       error: `实习僧 scrape failed: ${err.message}`,
     };
   }
-}
-
-/**
- * Hybrid search: try direct scrape first, fall back to DDG.
- *
- * @param {object} params
- * @returns {Promise<{results: object[], source: string, errors: string[]}>}
- */
-export async function hybridSearchShixiseng(params = {}) {
-  const errors = [];
-
-  // Try direct scrape
-  const direct = await searchShixiseng(params);
-  if (direct.results.length > 0) {
-    return { results: direct.results, source: '🌐 实习僧直连', errors: [] };
-  }
-  if (direct.error) errors.push(direct.error);
-
-  // Fallback to DDG
-  const query = [
-    `site:shixiseng.com`,
-    params.keyword,
-    params.jobType || '实习',
-    params.city || '',
-  ]
-    .filter(Boolean)
-    .join(' ');
-
-  const ddgResult = await ddgSearch(query, { maxResults: params.maxResults || 10 });
-
-  if (ddgResult.error) errors.push(`DDG fallback: ${ddgResult.error}`);
-
-  const results = ddgResult.results.map((r) => ({
-    ...r,
-    _source: '🔍 搜索(实习僧)',
-  }));
-
-  return {
-    results: dedup(sortByRelevance(results)).slice(0, params.maxResults || 20),
-    source: '🔍 搜索(实习僧)',
-    errors,
-  };
 }
