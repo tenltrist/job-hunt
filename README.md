@@ -1,105 +1,54 @@
-# Job Hunt — 互联网大厂求职搜索 MCP
+# Job Hunt — 求职搜索 MCP
 
-[![Version](https://img.shields.io/badge/version-2.0.0-blue)](https://github.com/tenltrist/job-hunt)
-[![Stars](https://img.shields.io/github/stars/tenltrist/job-hunt)](https://github.com/tenltrist/job-hunt/stargazers)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![MCP](https://img.shields.io/badge/MCP-Compatible-purple)](https://claude.com/code)
+[![Tests](https://github.com/tenltrist/job-hunt/actions/workflows/test.yml/badge.svg)](https://github.com/tenltrist/job-hunt/actions/workflows/test.yml)
+[![Version](https://img.shields.io/badge/version-2.1.0-blue)](CHANGELOG.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Claude Code 求职搜索插件。多源并行搜索实习/校招岗位，覆盖 **实习僧直接抓取** + DDG 搜索聚合，支持 40+ 家互联网/游戏/AI/新能源公司。
+面向中国实习、校招、社招的信息发现工具，提供实习僧 HTML 抓取和 DuckDuckGo 搜索聚合。公司目录包含 **37 个条目、5 个行业**；目录与招聘链接不是合作关系，也不代表各官网已经接入可用数据接口。
 
-> **English users**: scroll down for English documentation.
+**当前可用性（2026-09-14）**：新版 DDG 搜索实测返回 2 条搜索结果；不代表已核验岗位在招。实习僧请求曾遇到 HTTP 403，后续正常请求取得 HTML，但岗位名称和薪资使用字体编码，当前无法可靠提取。工具会明确报告此限制。
 
-## ✨ v2.0 新功能
+## 2.1 更新
 
-- 🌐 **实习僧直连抓取** — 直接解析 SSR HTML，获取实时结构化岗位数据
-- 🏢 **40+ 家公司** — 覆盖互联网大厂、游戏、AI硬科技、新能源车企、电商消费
-- 🔄 **指数退避重试** — DDG 限流自动等待恢复，不再直接挂掉
-- 📅 **日期筛选** — `week` / `month` / `any`，只看最新岗位
-- 🏷️ **职位分类** — 产品 / 运营 / 技术 / 设计 / 市场 / 金融
-- 🛠️ **新工具** — `job_detail` 查看详细JD，`company_list` 列出所有公司
-
-## 功能
-
-| 功能 | 说明 |
-|------|------|
-| `job_search` MCP 工具 | 多源并行搜索，直连+DDG双通道，自动去重排序 |
-| `job_detail` 工具 | 获取指定岗位链接的页面预览 |
-| `company_list` 工具 | 列出支持的公司和校招直达链接 |
-| `/job-hunt` skill | 求职搜索工作流指导 |
-
-## 搜索策略
-
-| 层级 | 目标 | 方式 |
-|------|------|------|
-| 🌐 L1 直连 | 实习僧 | HTTP GET 解析 SSR HTML，实时数据 |
-| 🔍 L2 搜索 | 牛客网、BOSS直聘、公司官网 | DDG site: 搜索聚合 |
-| 🔗 L3 直达 | 所有合作公司 | 生成校招/实习专区链接 |
-
-## 支持的公司
-
-<details>
-<summary>🖥️ 互联网大厂 (18家)</summary>
-
-腾讯 · 阿里巴巴 · 字节跳动 · 蚂蚁集团 · 美团 · 百度 · 京东 · 快手 · 拼多多 · 小红书 · 小米 · 网易 · 华为 · 携程 · 哔哩哔哩 · 滴滴 · 唯品会 · 得物
-
-</details>
-
-<details>
-<summary>🎮 游戏 (8家)</summary>
-
-米哈游 · 莉莉丝游戏 · 叠纸游戏 · 鹰角网络 · 网易游戏 · 完美世界 · 吉比特 · 搜狐畅游
-
-</details>
-
-<details>
-<summary>🤖 AI & 硬科技 (6家)</summary>
-
-科大讯飞 · 商汤科技 · 旷视科技 · 影石Insta360 · 大疆 · 戴尔
-
-</details>
-
-<details>
-<summary>🚗 新能源 & 车 (4家)</summary>
-
-小鹏汽车 · 理想汽车 · 蔚来 · 特斯拉
-
-</details>
-
-<details>
-<summary>🛍️ 电商 & 消费 (2家)</summary>
-
-SHEIN · 唯品会
-
-</details>
+- 默认使用 **Node.js 22+**，无需第三方 npm 或 Python 依赖。
+- 旧 Python 入口改为 Node.js 兼容启动器，工具与参数保持一致。**从 2.0 的纯 Python 安装升级，必须先安装 Node.js。**
+- `date_filter` 实际传入 DDG 的日期参数；不再用“年份关键词”冒充一周/一月筛选。
+- `source: direct` 不再隐式调用 DDG；来源失败与无搜索结果明确区分。
+- 修复 DDG 跳转链接、HTTP/验证页识别、重试超时，以及管道输入结束时异步请求丢失。
+- 新增离线回归测试、Node 22/24 CI、MIT 许可证和标准插件目录。
 
 ## 安装
 
-```
-/plugin install tenltrist/job-hunt
-```
+先确保 Claude Code 启动环境能找到 Node.js 22+：
 
-Claude Code 会自动配置 MCP server。默认使用 Python 版本（需要 `duckduckgo_search`），JS 版本（零依赖）作为备选。
-
-### 依赖
-
-**Python 版（默认）:**
 ```bash
-pip3 install duckduckgo_search
+node --version
 ```
 
-**Node.js 版（备选，零依赖）:**
-- Node.js 18+ (built-in fetch)
+在 Claude Code 中添加此仓库的 marketplace，再安装插件：
 
-### 手动切换版本
+```text
+/plugin marketplace add tenltrist/job-hunt
+/plugin install job-hunt@tenltrist-job-hunt
+```
 
-编辑 `.mcp.json`，修改 `command` 字段：
+已有该 marketplace 的用户：
+
+```text
+/plugin marketplace update tenltrist-job-hunt
+/plugin update job-hunt@tenltrist-job-hunt
+```
+
+安装格式参考 [Claude Code 官方文档](https://code.claude.com/docs/en/discover-plugins)。本仓库通过 manifest 验证；本次未在用户的 Claude Code 会话中执行安装或升级。
+
+其他支持 stdio 的 MCP 客户端可以手动配置：
+
 ```json
 {
   "mcpServers": {
     "job-search": {
-      "type": "stdio",
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/job-search-server.js"]
+      "args": ["/absolute/path/to/job-hunt/scripts/job-search-server.js"]
     }
   }
 }
@@ -107,105 +56,71 @@ pip3 install duckduckgo_search
 
 ## 使用
 
-在 Claude Code 中输入：
-
-```
-/job-hunt AI产品运营 --type 暑期实习 --companies 腾讯,字节,蚂蚁
+```text
+/job-hunt:job-hunt 帮我找上海 AI 产品运营实习，优先最近一周的搜索结果
 ```
 
-或者直接说：
+也可以让客户端调用 `job_search`：
 
-> 帮我搜腾讯 AI 产品运营的暑期实习
-
-### 高级参数
-
-| 参数 | 可选值 | 说明 |
-|------|--------|------|
-| `job_type` | 实习 / 校招 / 社招 / 暑期实习 / 日常实习 | 岗位类型 |
-| `companies` | 公司名数组 | 限定公司范围 |
-| `city` | 北京, 上海, 深圳, 杭州... | 城市筛选 |
-| `date_filter` | week / month / any | 发布日期 |
-| `job_category` | 产品 / 运营 / 技术 / 设计 / 市场 / 金融 | 职位类别 |
-| `source` | auto / direct / ddg | 搜索来源 |
-| `max_results` | 1-30 | 最大结果数 |
-
-### 新工具示例
-
+```json
+{
+  "keyword": "AI产品运营",
+  "job_type": "实习",
+  "companies": ["腾讯", "字节跳动"],
+  "city": "上海",
+  "date_filter": "week",
+  "source": "auto",
+  "max_results": 10
+}
 ```
-# 查看公司列表
-company_list
 
-# 按行业筛选
-company_list --category gaming
+| 参数 | 值 / 含义 |
+|---|---|
+| `keyword` | 必填，非空搜索词 |
+| `job_type` | 实习（默认）/ 校招 / 社招 / 暑期实习 / 日常实习 |
+| `companies` | 公司关键词数组，最多 20 项；用于搜索词和目录匹配，不是已核验雇主筛选 |
+| `city` | 城市搜索条件；不保证搜索索引严格遵守 |
+| `date_filter` | `any`（默认）、`week`、`month`；DDG 搜索时间范围，不是岗位发布日期验证 |
+| `job_category` | 产品 / 运营 / 技术 / 设计 / 市场 / 金融，作为搜索关键词 |
+| `source` | `auto`（默认）、`direct`、`ddg` |
+| `max_results` | 1–30 的整数，默认 20 |
 
-# 查看岗位详情
-job_detail --url https://www.shixiseng.com/intern/detail/xxx
-```
+### 来源与日期语义
+
+- `auto` + `any`：尝试实习僧直连，并进行 DDG 聚合搜索。
+- `auto` + `week/month`：仅走带日期条件的 DDG，避免混入无法核验日期的直连条目。
+- `direct`：仅请求实习僧，失败后不会调用 DDG。仅支持 `date_filter: any`。
+- `ddg`：仅进行搜索引擎聚合。验证页、403/429 会报告受限，不尝试绕过验证。
+- 请求已发送日期参数，不代表搜索引擎一定正确执行；结果的发布日期和在招状态仍须打开原网页确认。
+
+### 其他工具
+
+- `company_list`：查看行业计数；传 `category` 返回该行业的公司与招聘入口。行业：`big-tech`（16）、`gaming`（8）、`ai-hardtech`（6）、`ev-auto`（4）、`ecommerce`（3）。
+- `job_detail`：传 `url` 获取 HTML 标题与最多 3,000 字符的文本预览；不执行页面 JavaScript，不保证取得完整 JD。
 
 ## 已知限制
 
-- **DuckDuckGo 限流**: 频繁请求会触发限流（通常几分钟到几小时自动恢复）。v2.0 添加了自动重试和降级链路。
-- **BOSS直聘**: 严重反爬，无法直接抓取，只能通过 DDG 搜索发现。
-- **牛客网**: 部分页面使用 JS 渲染，DDG 搜索的索引可能滞后。
-- **JS-rendered 页面**: 实习僧以外的站点多数需要浏览器渲染，MCP stdio 进程无法执行 JavaScript。
+招聘网站可随时改变结构、要求登录或限制访问。BOSS 直聘、牛客与公司官网通过搜索引擎发现，未实现专用 API。实习僧旧结构解析器有离线夹具测试；当前页面存在字体编码字段，工具会停止解析并报告限制，未实现此结构的可靠岗位提取。
 
-## 开发
+公司链接为维护目录，不做全站实时有效性保证。搜索来源全部失败时会返回 MCP `isError`，部分失败时展示已有结果并附带错误。
+
+## 开发与验证
 
 ```bash
 git clone https://github.com/tenltrist/job-hunt.git
 cd job-hunt
-
-# 测试 JS server
-echo '{"jsonrpc":"2.0","id":1,"method":"initialize"}' | node scripts/job-search-server.js
-
-# 测试 Python server
-echo '{"jsonrpc":"2.0","id":1,"method":"initialize"}' | python3 scripts/job-search-server.py
+npm test       # 离线测试，无网络依赖；测试 Python 启动器需要 python3
+npm run smoke # 少量真实网络请求，来源不可用时退出码为 1
 ```
 
-## License
-
-MIT
-
----
+详见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [验证记录](docs/verification-2.1.md)。测试通过不等于真实招聘源可用。
 
 ## English
 
-A Claude Code MCP plugin for multi-source job/internship search targeting Chinese internet companies.
+Job Hunt is a Chinese job-discovery MCP plugin. **Node.js 22+ is required**, with no npm dependencies. The old Python entry point now launches the same Node server; Python-only installations must install Node before upgrading.
 
-### Features
+Install with `/plugin marketplace add tenltrist/job-hunt`, then `/plugin install job-hunt@tenltrist-job-hunt`. Tools: `job_search`, `company_list`, and `job_detail`. The directory has 37 company entries across five industries.
 
-- 🌐 **Direct scraping** of 实习僧 (Shixiseng) SSR HTML for real-time structured data
-- 🔍 **DDG aggregation** across 牛客网, BOSS直聘, and 40+ company career sites
-- 🔄 **Exponential backoff retry** with rate-limit detection
-- 📅 **Date filtering** (week/month/any)
-- 🏷️ **Job category filtering** (product, operations, engineering, design, marketing, finance)
+`week`/`month` are sent as DDG search-engine date constraints, not verified posting dates. `auto` skips direct results when a date constraint is set; `direct` supports only `any` and never falls back to DDG. Blocked requests are reported explicitly. On September 14, the updated DDG request returned two search results. Shixiseng returned HTTP 403 in an initial probe, then HTML with font-encoded job fields; reliable direct extraction remains unavailable. Search results are not verified active vacancies.
 
-### Installation
-
-```
-/plugin install tenltrist/job-hunt
-```
-
-Requires Python 3.9+ with `duckduckgo_search`, or Node.js 18+ for the zero-dependency JS version.
-
-### Usage
-
-```
-/job-hunt "AI Product Manager" --type internship --companies Tencent,ByteDance
-```
-
-### Supported Companies
-
-**Big Tech (18):** Tencent, Alibaba, ByteDance, Ant Group, Meituan, Baidu, JD.com, Kuaishou, Pinduoduo, Xiaohongshu (RED), Xiaomi, NetEase, Huawei, Ctrip, Bilibili, Didi, Vipshop, Dewu
-
-**Gaming (8):** miHoYo, Lilith Games, Papergames, Hypergryph, NetEase Games, Perfect World, Gbits, Changyou
-
-**AI & HardTech (6):** iFlytek, SenseTime, Megvii, Insta360, DJI, Dell
-
-**EV & Auto (4):** XPeng, Li Auto, NIO, Tesla
-
-**E-commerce (2):** SHEIN, Vipshop
-
-### License
-
-MIT
+Run `npm test` for offline regressions and `npm run smoke` for a small live availability check. See [MIT License](LICENSE).

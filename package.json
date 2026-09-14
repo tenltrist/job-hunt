@@ -1,0 +1,13 @@
+{
+  "name": "job-hunt",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "smoke": "node scripts/smoke.js"
+  }
+}

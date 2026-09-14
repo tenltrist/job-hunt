@@ -432,29 +432,6 @@ export const JOB_SITES = {
   '前程无忧': { domain: '51job.com', url: 'https://www.51job.com' },
 };
 
-// ── Date filter utility ───────────────────────────────────────
-
-/**
- * Generate a date-filtered search suffix for DDG queries.
- * @param {'week'|'month'|'any'} filter
- * @returns {string}
- */
-export function dateSuffix(filter) {
-  const now = new Date();
-  if (filter === 'week') {
-    const d = new Date(now.getTime() - 7 * 86400000);
-    const y = d.getFullYear();
-    return `${y}`;
-  }
-  if (filter === 'month') {
-    const d = new Date(now.getTime() - 30 * 86400000);
-    const y = d.getFullYear();
-    return `${y}`;
-  }
-  // 'any' or unknown — use current year
-  return `${now.getFullYear()}`;
-}
-
 /**
  * Job category keywords for query enhancement.
  */

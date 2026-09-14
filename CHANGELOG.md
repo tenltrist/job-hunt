@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.1.0 — 2026-09-14
+
+### Migration
+- Node.js 22+ is now the default and required runtime. The Python entry point is a compatibility launcher, no longer an independent implementation.
+
+### Fixed
+- Pass DDG week/month filters to the engine; stop adding the year as a fake date filter.
+- Keep direct-only requests on Shixiseng; dated auto searches omit unverified direct listings.
+- Report HTTP 403/429, challenge pages and partial failures; do not call source failure “no jobs”.
+- Resolve DDG destination URLs before deduplication; refresh retry timeouts per attempt.
+- Drain asynchronous MCP calls after stdin EOF; validate search parameters before requests.
+- Correct company count to 37, remove unsupported documentation claims, fix plugin skill layout and installation instructions.
+
+### Added
+- Offline regression suite, Node 22/24 CI, live smoke command, marketplace manifest and MIT LICENSE.
+
+### Live availability
+- Updated DDG transport returned two live search results. Shixiseng returned 403 in an initial probe, then font-encoded HTML that cannot be reliably parsed; this is explicitly reported. Active vacancies were not independently verified.
+
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
